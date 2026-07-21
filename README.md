@@ -11,6 +11,7 @@
 - [Status](#status)
 - [Synopsis](#synopsis)
 - [Installation](#installation)
+- [Conditional syntax](#conditional-syntax)
 - [Directives](#directives)
     - [`lua_config`](#lua_config)
     - [`lua_config_hash_max_size`](#lua_config_hash_max_size)
@@ -95,25 +96,42 @@ http {
 # Installation
 To use this module, configure your Nginx branch with `--add-module=/path/to/ngx_http_lua_config_module`.
 
+To enable named conditions, build `ngx_condition_module` and this module statically in the same nginx configuration.
+
+# Conditional syntax
+
+Conditional syntax is selected at compile time:
+
+- With `ngx_condition_module`, use named `condition` expressions and place `lua_config` inside `when` blocks. Legacy `if=` and `if!=` parameters are rejected.
+- Without `ngx_condition_module`, `when` is unavailable and legacy `if=`/`if!=` parameters remain supported by `lua_config`.
+
+When a conditional `lua_config` does not match, the next definition of the same key is evaluated. If no definition matches, that key lookup returns `nil`.
+
+`lua_upstream` does not provide conditional-entry syntax. Except for `server`,
+each statement in its block is parsed as a regular key-value item.
+
 # Directives
 
 ### `lua_config`
 
-**Syntax:** `lua_config key string ... [separator=,] [if=condition];`
+**Syntax:** `lua_config key string ... [separator=,];`
 
 **Default:** `-`
 
-**Context:** `http`, `server`, `location`
+**Context:** `http`, `server`, `location`, `http when`, `server when`, `location when`
 
 Defines a key-value configuration item. The `key` parameter only allowed to contain lowercase letters, numbers, and underscores.
 The `string` parameters can contain variables. Multiple `string` parameters ​​will be concatenated using a `separator`. The default `separator` is `,`
-The `if` parameter enables conditional value. If the `condition` evaluates to “0” or an empty string, the subsequent definition of `key` will be evaluated. If none of the definitions are met, the Lua code will return `nil`.
+Legacy `if=` matches a non-empty value other than `"0"`; `if!=` matches an empty value or `"0"`. These parameters are available only without `ngx_condition_module`.
 
 **Example:**
 
 ```nginx
 lua_config data_source primary;
-lua_config set_header $arg_test if=$arg_test;
+condition has_test_arg is_not_empty $arg_test;
+when has_test_arg {
+    lua_config set_header $arg_test;
+}
 lua_config allow_methods GET HEAD POST;
 lua_config cache_timeout 300s;
 ```
@@ -166,13 +184,11 @@ server host[:port] [level=N] [weight=N] [down];
 
 ```
 key value;                # key-value pair
-key value if=condition;   # conditional value
-key value if!=condition;  # negative conditional value
 ```
 
 *   `key`: Only lowercase letters, digits, and underscores allowed.
 *   `value`: An arbitrary string, supports variables.
-*   `if=`/`if!=`: Conditional evaluation. If the condition evaluates to `"0"` or an empty string, the entry is skipped and the next definition for the same key is evaluated. If no definition matches, the key is omitted from the result.
+*   All tokens after `key` are value fragments, except for a trailing `separator=` parameter.
 
 **Example:**
 
@@ -182,7 +198,9 @@ http {
         server 127.0.0.1:8080 level=0 weight=5;
         server [::1]:8081 level=1;
         server backup.example.com:9090 level=2 down;
+
         keepalive_timeout 60s;
+        connect_timeout 5s;
     }
 
     server {
@@ -272,7 +290,7 @@ Retrieves the upstream configuration defined by `lua_upstream` for the given `na
         *   `level` (number): The server level (`1` if not specified).
         *   `weight` (number): The server weight.(`1` if not specified).
         *   `down` (boolean): Whether the server is marked down.
-    *   config keys: Each key defined in the block appears as a field. All Keys have their resolved string value (with variables evaluated and conditions applied).
+    *   config keys: Each key defined in the block appears as a field. All keys have their resolved string value, with variables evaluated.
     *   `crc32` (string): A CRC32 checksum (decimal string) computed from the upstream name, all server entries, and all config key-value pairs (keys sorted alphabetically). The checksum changes when any resolved value changes, making it useful for detecting configuration drift.
 
 **Example:**

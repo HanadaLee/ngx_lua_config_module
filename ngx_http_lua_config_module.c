@@ -15,14 +15,22 @@
 #include <lauxlib.h>
 #include "ngx_http_lua_api.h"
 
+#if (NGX_CONDITION)
+#include <ngx_http_condition_module.h>
+#endif
+
 
 ngx_module_t  ngx_http_lua_config_module;
 
 
 typedef struct {
     ngx_http_complex_value_t   *value;       /* complex value */
+#if (NGX_CONDITION)
+    ngx_condition_expr_id_t     expr_id;     /* associated expression */
+#else
     ngx_http_complex_value_t   *filter;      /* filter complex value */
     ngx_uint_t                  negative;    /* negative filter */
+#endif
 } ngx_http_lua_config_cmd_t;
 
 
@@ -102,7 +110,12 @@ static ngx_int_t ngx_http_lua_config_prefix_variable(ngx_http_request_t *r,
 static ngx_command_t  ngx_http_lua_config_commands[] = {
 
     { ngx_string("lua_config"),
-      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_2MORE,
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF
+#if (NGX_CONDITION)
+                        |NGX_HTTP_MAIN_WHEN_CONF|NGX_HTTP_SRV_WHEN_CONF
+                        |NGX_HTTP_LOC_WHEN_CONF
+#endif
+                        |NGX_CONF_2MORE,
       ngx_http_lua_config_directive,
       NGX_HTTP_LOC_CONF_OFFSET,
       0,
@@ -463,11 +476,16 @@ ngx_http_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return NGX_CONF_ERROR;
     }
 
+#if (NGX_CONDITION)
+    lcmd->expr_id = ngx_condition_get_associated_expr_id(cf);
+#else
     lcmd->negative = 0;
     lcmd->filter = NULL;
+#endif
 
     last = cf->args->nelts - 1;
 
+#if !(NGX_CONDITION)
     if (ngx_strncmp(value[last].data, "if=", 3) == 0) {
         s.len = value[last].len - 3;
         s.data = value[last].data + 3;
@@ -512,6 +530,7 @@ ngx_http_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         lcmd->filter = ccv.complex_value;
         last--;
     }
+#endif
 
     separator.len = 1;
 
@@ -895,7 +914,6 @@ ngx_http_lua_upstream_block(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
     ngx_http_lua_config_srv_conf_t  *lscf = conf;
 
     ngx_str_t                       *value;
-    u_char                          *p;
     ngx_http_lua_upstream_t         *us;
     ngx_uint_t                       i;
     char                            *rv;
@@ -1081,7 +1099,7 @@ ngx_http_lua_upstream(ngx_conf_t *cf, ngx_command_t *dummy, void *conf)
         return NGX_CONF_OK;
     }
 
-    /* parse other config items: key arg1 [arg2 ...] [separator=X] [if=|if!=] */
+    /* parse other config items: key arg1 [arg2 ...] [separator=X] */
     if (cf->args->nelts < 2) {
         ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
                             "invalid number of the lua_upstream parameters");
@@ -1142,59 +1160,16 @@ ngx_http_lua_upstream(ngx_conf_t *cf, ngx_command_t *dummy, void *conf)
         return NGX_CONF_ERROR;
     }
 
+#if (NGX_CONDITION)
+    lcmd->expr_id = NGX_CONDITION_NO_EXPR_ID;
+#else
     lcmd->negative = 0;
     lcmd->filter = NULL;
+#endif
 
     last = cf->args->nelts - 1;
 
     separator.len = 1;
-
-    /* check for if=/if!= at the end */
-    if (ngx_strncmp(value[last].data, "if=", 3) == 0) {
-        s.len = value[last].len - 3;
-        s.data = value[last].data + 3;
-
-        ngx_memzero(&ccv, sizeof(ngx_http_compile_complex_value_t));
-
-        ccv.cf = cf;
-        ccv.value = &s;
-        ccv.complex_value = ngx_palloc(cf->pool,
-                                       sizeof(ngx_http_complex_value_t));
-        if (ccv.complex_value == NULL) {
-            return NGX_CONF_ERROR;
-        }
-
-        if (ngx_http_compile_complex_value(&ccv) != NGX_OK) {
-            return NGX_CONF_ERROR;
-        }
-
-        lcmd->filter = ccv.complex_value;
-        lcmd->negative = 0;
-        last--;
-
-    } else if (ngx_strncmp(value[last].data, "if!=", 4) == 0) {
-        s.len = value[last].len - 4;
-        s.data = value[last].data + 4;
-        
-
-        ngx_memzero(&ccv, sizeof(ngx_http_compile_complex_value_t));
-
-        ccv.cf = cf;
-        ccv.value = &s;
-        ccv.complex_value = ngx_palloc(cf->pool,
-                                       sizeof(ngx_http_complex_value_t));
-        if (ccv.complex_value == NULL) {
-            return NGX_CONF_ERROR;
-        }
-
-        if (ngx_http_compile_complex_value(&ccv) != NGX_OK) {
-            return NGX_CONF_ERROR;
-        }
-
-        lcmd->filter = ccv.complex_value;
-        lcmd->negative = 1;
-        last--;
-    }
 
     if (last >= 2
         && ngx_strncmp(value[last].data, "separator=", 10) == 0)
@@ -1296,6 +1271,13 @@ ngx_http_lua_config_get_value_internal(ngx_http_request_t *r, u_char *name,
 
     cmds = kv->cmds->elts;
     for (i = 0; i < kv->cmds->nelts; i++) {
+#if (NGX_CONDITION)
+        if (ngx_http_condition_get_expr_result(r, cmds[i].expr_id)
+            != NGX_CONDITION_EXPR_HIT)
+        {
+            continue;
+        }
+#else
         if (cmds[i].filter) {
             if (ngx_http_complex_value(r, cmds[i].filter, &s)
                 != NGX_OK)
@@ -1316,6 +1298,7 @@ ngx_http_lua_config_get_value_internal(ngx_http_request_t *r, u_char *name,
                 }
             }
         }
+#endif
 
         if (ngx_http_complex_value(r, cmds[i].value, value) != NGX_OK) {
             return NGX_ERROR;
@@ -1386,7 +1369,7 @@ ngx_http_lua_config_get_upstream(lua_State *L)
     ngx_http_lua_config_keyval_t    *kv, *sorted_kv;
     ngx_http_lua_config_cmd_t       *cmds;
     ngx_str_t                        val;
-    ngx_uint_t                       key, i, j;
+    ngx_uint_t                       key, i;
     u_char                          *name_data;
     size_t                           name_len;
     uint32_t                         crc;
@@ -1501,48 +1484,20 @@ ngx_http_lua_config_get_upstream(lua_State *L)
     for (i = 0; i < us->keys->nelts; i++) {
         cmds = sorted_kv[i].cmds->elts;
 
-        /* find first matching value (filter logic from lua_config) */
-        for (j = 0; j < sorted_kv[i].cmds->nelts; j++) {
-            if (cmds[j].filter) {
-                if (ngx_http_complex_value(r, cmds[j].filter, &val)
-                    != NGX_OK)
-                {
-                    return luaL_error(L, "failed to evaluate filter");
-                }
-
-                if (val.len == 0
-                    || (val.len == 1 && val.data[0] == '0'))
-                {
-                    if (!cmds[j].negative) {
-                        continue;
-                    }
-
-                } else {
-                    if (cmds[j].negative) {
-                        continue;
-                    }
-                }
-            }
-
-            /* matched */
-            if (ngx_http_complex_value(r, cmds[j].value, &val)
-                != NGX_OK)
-            {
-                return luaL_error(L, "failed to evaluate value");
-            }
-
-            lua_pushlstring(L, (char *) val.data, val.len);
-
-            /* crc: |key=value */
-            ngx_crc32_update(&crc, (u_char *) "|", 1);
-            ngx_crc32_update(&crc, sorted_kv[i].key.data,
-                                sorted_kv[i].key.len);
-            ngx_crc32_update(&crc, (u_char *) "=", 1);
-            ngx_crc32_update(&crc, val.data, val.len);
-
-            lua_setfield(L, -2, (char *) sorted_kv[i].key.data);
-            break;
+        if (ngx_http_complex_value(r, cmds[0].value, &val) != NGX_OK) {
+            return luaL_error(L, "failed to evaluate value");
         }
+
+        lua_pushlstring(L, (char *) val.data, val.len);
+
+        /* crc: |key=value */
+        ngx_crc32_update(&crc, (u_char *) "|", 1);
+        ngx_crc32_update(&crc, sorted_kv[i].key.data,
+                         sorted_kv[i].key.len);
+        ngx_crc32_update(&crc, (u_char *) "=", 1);
+        ngx_crc32_update(&crc, val.data, val.len);
+
+        lua_setfield(L, -2, (char *) sorted_kv[i].key.data);
     }
 
     /* compute crc32 */
