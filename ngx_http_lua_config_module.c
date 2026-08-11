@@ -51,8 +51,8 @@ typedef struct {
 
 typedef struct {
     ngx_str_t                   name;
-    ngx_array_t                *servers;   /* array of ngx_http_lua_upstream_server_t */
-    ngx_array_t                *keys;      /* array of ngx_http_lua_config_keyval_t */
+    ngx_array_t                *servers;
+    ngx_array_t                *keys;
 } ngx_http_lua_upstream_t;
 
 
@@ -62,7 +62,7 @@ typedef struct {
 
 
 typedef struct {
-    ngx_array_t                *upstreams; /* array of ngx_http_lua_upstream_t */
+    ngx_array_t                *upstreams;
     ngx_hash_t                  hash;
 } ngx_http_lua_config_srv_conf_t;
 
@@ -296,7 +296,7 @@ ngx_http_lua_init_config_directive(ngx_conf_t *cf, ngx_command_t *cmd,
 
     if (lmcf->keys == NULL) {
         lmcf->keys = ngx_array_create(cf->pool, 4,
-                                     sizeof(ngx_keyval_t));
+                                      sizeof(ngx_keyval_t));
         if (lmcf->keys == NULL) {
             return NGX_CONF_ERROR;
         }
@@ -384,8 +384,14 @@ ngx_http_lua_get_init_configs(lua_State *L)
     lmcf = ngx_http_cycle_get_module_main_conf(ngx_cycle,
                                                ngx_http_lua_config_module);
 
-    lua_createtable(L, 0, (lmcf != NULL && lmcf->keys != NULL)
-                           ? (int) lmcf->keys->nelts : 0);
+    if (lmcf != NULL && lmcf->keys != NULL) {
+        i = lmcf->keys->nelts;
+
+    } else {
+        i = 0;
+    }
+
+    lua_createtable(L, 0, (int) i);
 
     if (lmcf == NULL || lmcf->keys == NULL) {
         return 1;
@@ -436,7 +442,7 @@ ngx_http_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         }
     }
 
-    if (llcf->keys == NULL) { 
+    if (llcf->keys == NULL) {
         llcf->keys = ngx_array_create(cf->pool, 4,
                                       sizeof(ngx_http_lua_config_keyval_t));
         if (llcf->keys == NULL) {
@@ -496,7 +502,7 @@ ngx_http_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         ccv.cf = cf;
         ccv.value = &s;
         ccv.complex_value = ngx_palloc(cf->pool,
-                                    sizeof(ngx_http_complex_value_t));
+                                       sizeof(ngx_http_complex_value_t));
         if (ccv.complex_value == NULL) {
             return NGX_CONF_ERROR;
         }
@@ -518,7 +524,7 @@ ngx_http_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         ccv.cf = cf;
         ccv.value = &s;
         ccv.complex_value = ngx_palloc(cf->pool,
-                                    sizeof(ngx_http_complex_value_t));
+                                       sizeof(ngx_http_complex_value_t));
         if (ccv.complex_value == NULL) {
             return NGX_CONF_ERROR;
         }
@@ -858,6 +864,7 @@ ngx_http_lua_config_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
                     if (cmd_dst == NULL) {
                         return NGX_CONF_ERROR;
                     }
+
                     *cmd_dst = cmd_src[k];
                 }
 
@@ -929,7 +936,7 @@ ngx_http_lua_upstream_block(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 
     if (lscf->upstreams == NULL) {
         lscf->upstreams = ngx_array_create(cf->pool, 4,
-                                       sizeof(ngx_http_lua_upstream_t));
+                                           sizeof(ngx_http_lua_upstream_t));
         if (lscf->upstreams == NULL) {
             return NGX_CONF_ERROR;
         }
@@ -1102,7 +1109,7 @@ ngx_http_lua_upstream(ngx_conf_t *cf, ngx_command_t *dummy, void *conf)
     /* parse other config items: key arg1 [arg2 ...] [separator=X] */
     if (cf->args->nelts < 2) {
         ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                            "invalid number of the lua_upstream parameters");
+                           "invalid number of the lua_upstream parameters");
         return NGX_CONF_ERROR;
     }
 
@@ -1457,8 +1464,12 @@ ngx_http_lua_config_get_upstream(lua_State *L)
         num_len = ngx_sprintf(num_buf, "%ui", servers[i].weight) - num_buf;
         ngx_crc32_update(&crc, num_buf, num_len);
         ngx_crc32_update(&crc, (u_char *) ":", 1);
-        ngx_crc32_update(&crc, servers[i].down ? (u_char *) "1"
-                                               : (u_char *) "0", 1);
+        if (servers[i].down) {
+            ngx_crc32_update(&crc, (u_char *) "1", 1);
+
+        } else {
+            ngx_crc32_update(&crc, (u_char *) "0", 1);
+        }
     }
 
     lua_setfield(L, -2, "servers");
