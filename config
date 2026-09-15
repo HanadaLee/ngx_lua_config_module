@@ -1,15 +1,33 @@
-ngx_addon_name=ngx_http_lua_config_module
+ngx_addon_name=ngx_lua_config_module
 HTTP_LUA_CONFIG_SRCS="$ngx_addon_dir/ngx_http_lua_config_module.c"
+STREAM_LUA_CONFIG_SRCS="$ngx_addon_dir/ngx_stream_lua_config_module.c"
 
 if test -n "$ngx_module_link"; then
-    ngx_module_type=HTTP
-    ngx_module_name=$ngx_addon_name
-    ngx_module_srcs="$HTTP_LUA_CONFIG_SRCS"
+    if [ "$HTTP" = YES ]; then
+        ngx_module_type=HTTP
+        ngx_module_name=ngx_http_lua_config_module
+        ngx_module_srcs="$HTTP_LUA_CONFIG_SRCS"
 
-    . auto/module
+        . auto/module
+    fi
+
+    if [ "$STREAM" = YES ]; then
+        ngx_module_type=STREAM
+        ngx_module_name=ngx_stream_lua_config_module
+        ngx_module_srcs="$STREAM_LUA_CONFIG_SRCS"
+
+        . auto/module
+    fi
 else
-    HTTP_MODULES="$HTTP_MODULES $ngx_addon_name"
-    NGX_ADDON_SRCS="$NGX_ADDON_SRCS $HTTP_LUA_CONFIG_SRCS"
+    if [ "$HTTP" != NO ]; then
+        HTTP_MODULES="$HTTP_MODULES ngx_http_lua_config_module"
+        NGX_ADDON_SRCS="$NGX_ADDON_SRCS $HTTP_LUA_CONFIG_SRCS"
+    fi
+
+    if [ "$STREAM" != NO ]; then
+        STREAM_MODULES="$STREAM_MODULES ngx_stream_lua_config_module"
+        NGX_ADDON_SRCS="$NGX_ADDON_SRCS $STREAM_LUA_CONFIG_SRCS"
+    fi
 
     CORE_INCS="$CORE_INCS $ngx_module_incs"
     CORE_LIBS="$CORE_LIBS $ngx_module_libs"
