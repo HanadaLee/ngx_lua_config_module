@@ -1,7 +1,7 @@
 # ngx_http_lua_config_module
 
 # Name
-`ngx_http_lua_config_module` allows defining key-value configuration items in Nginx configuration, which can then be retrieved in Lua modules via the `ngx.lua_config` API or as nginx variables. This enables unified management and passing of configuration information from the Nginx configuration layer to Lua logic.
+`ngx_http_lua_config_module` allows defining key-value configuration items in Nginx configuration, which can then be retrieved through the `resty.config` Lua API or as nginx variables. The legacy `ngx.lua_config` C/Lua API remains available for compatibility.
 
 # Table of Content
 
@@ -21,9 +21,10 @@
 - [Variables](#variables)
     - [`$lua_config_name`](#lua_config_name)
 - [Lua API](#lua-api)
-    - [`ngx.lua_config.get(key)`](#ngxlua_configgetkey)
-    - [`ngx.lua_config.get_upstream(name)`](#ngxlua_configget_upstreamname)
-    - [`ngx.lua_config.get_init_configs()`](#ngxlua_configget_init_configs)
+    - [`resty.config.get(key)`](#restyconfiggetkey)
+    - [`resty.config.get_upstream(name)`](#restyconfigget_upstreamname)
+    - [`resty.config.get_init_configs()`](#restyconfigget_init_configs)
+- [Benchmark](#benchmark)
 - [Author](#author)
 - [License](#license)
 
@@ -61,7 +62,7 @@ http {
 
             content_by_lua_block {
                 -- Access via Lua API
-				local lua_config = require "ngx.lua_config"
+				local lua_config = require "resty.config"
                 local env = lua_config.get("environment")
                 local region = lua_config.get("server_region")
                 local server_id = lua_config.get("server_id") -- "my_server_id_A"
@@ -83,8 +84,9 @@ http {
             # In another location, server_id will be my_server_id_A
             # api_version is not defined here, so it will be nil
             content_by_lua_block {
-                local server_id = ngx.lua_config.get("server_id")
-                local api_version = ngx.lua_config.get("api_version")
+                local lua_config = require "resty.config"
+                local server_id = lua_config.get("server_id")
+                local api_version = lua_config.get("api_version")
                 ngx.log(ngx.INFO, "Server ID: ", server_id, ", API Version: ", api_version or "nil")
                 ngx.say("OK")
             }
@@ -95,6 +97,8 @@ http {
 
 # Installation
 To use this module, configure your Nginx branch with `--add-module=/path/to/ngx_http_lua_config_module`.
+
+Install `lualib/resty/config.lua` into the OpenResty Lua library path (normally `lualib/resty/config.lua` under the OpenResty prefix) to use the FFI API.
 
 To enable named conditions, build `ngx_condition_module` and this module statically in the same nginx configuration.
 
@@ -248,11 +252,11 @@ add_header My-Config-Value $lua_config_data_source;
 
 # Lua API
 
-In Lua, `lua_config` items defined in the Nginx configuration can be accessed via the `ngx.lua_config` table.
+The recommended API is loaded with `local lua_config = require "resty.config"`. It uses LuaJIT FFI and provides the same result shapes as the legacy `require "ngx.lua_config"` API.
 
-### `ngx.lua_config.get(key)`
+### `resty.config.get(key)`
 
-**Syntax:** `value = ngx.lua_config.get(key)`
+**Syntax:** `value = lua_config.get(key)`
 
 **Context:** `set_by_lua*`, `rewrite_by_lua*`, `access_by_lua*`, `content_by_lua*`, `header_filter_by_lua*`, `body_filter_by_lua*`, `log_by_lua*`, `balancer_by_lua*`
 
@@ -264,7 +268,8 @@ Retrieves the value of a specific `lua_config` item by its `key`.
 **Example:**
 
 ```lua
-local my_data_source = ngx.lua_config.get("data_source")
+local lua_config = require "resty.config"
+local my_data_source = lua_config.get("data_source")
 if my_data_source then
     ngx.log(ngx.INFO, "Data source: ", my_data_source)
 else
@@ -272,9 +277,9 @@ else
 end
 ```
 
-### `ngx.lua_config.get_upstream(name)`
+### `resty.config.get_upstream(name)`
 
-**Syntax:** `result = ngx.lua_config.get_upstream(name)`
+**Syntax:** `result = lua_config.get_upstream(name)`
 
 **Context:** `server_rewrite_by_lua*`, `set_by_lua*`, `rewrite_by_lua*`, `access_by_lua*`, `precontent_by_lua*`, `content_by_lua*`, `header_filter_by_lua*`, `body_filter_by_lua*`, `log_by_lua*`, `balancer_by_lua*`, `proxy_ssl_certificate_by_lua_*`, `proxy_ssl_verify_by_lua_*`
 
@@ -296,7 +301,7 @@ Retrieves the upstream configuration defined by `lua_upstream` for the given `na
 **Example:**
 
 ```lua
-local lua_config = require "ngx.lua_config"
+local lua_config = require "resty.config"
 local up = lua_config.get_upstream("backend")
 if not up then
     ngx.say("upstream not found")
@@ -318,9 +323,9 @@ end
 ```
 
 
-### `ngx.lua_config.get_init_configs()`
+### `resty.config.get_init_configs()`
 
-**Syntax:** `configs = ngx.lua_config.get_init_configs()`
+**Syntax:** `configs = lua_config.get_init_configs()`
 
 **Context:** `any`
 
@@ -329,12 +334,22 @@ Returns a table containing all key-value pairs defined by `lua_init_config` dire
 **Example:**
 
 ```lua
-local lua_config = require "ngx.lua_config"
+local lua_config = require "resty.config"
 local configs = lua_config.get_init_configs()
 
 for k, v in pairs(configs) do
     ngx.log(ngx.INFO, k, " = ", v)
 end
+```
+
+# Benchmark
+
+`bench/benchmark.t` compares the legacy API with `resty.config` in the same request. It alternates execution order across seven rounds, reports the median nanoseconds per operation, and checks that both paths produce the same checksum.
+
+Run it with Test::Nginx and an optimized OpenResty build:
+
+```sh
+TEST_NGINX_BINARY=/path/to/nginx prove -v bench/benchmark.t
 ```
 
 # Author

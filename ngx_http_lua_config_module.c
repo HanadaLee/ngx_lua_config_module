@@ -57,6 +57,21 @@ typedef struct {
 
 
 typedef struct {
+    ngx_str_t                   host;
+    uintptr_t                   port;
+    uintptr_t                   level;
+    uintptr_t                   weight;
+    uintptr_t                   down;
+} ngx_lua_config_ffi_server_t;
+
+
+typedef struct {
+    ngx_str_t                   key;
+    ngx_str_t                   value;
+} ngx_lua_config_ffi_keyval_t;
+
+
+typedef struct {
     ngx_array_t                *keys;      /* array of ngx_keyval_t */
 } ngx_http_lua_config_main_conf_t;
 
@@ -103,8 +118,20 @@ static int ngx_http_lua_config_get_config(lua_State *L);
 static int ngx_http_lua_config_get_upstream(lua_State *L);
 static int ngx_http_lua_get_init_configs(lua_State *L);
 
+static int ngx_http_lua_upstream_key_cmp(const void *a, const void *b);
+
 static ngx_int_t ngx_http_lua_config_prefix_variable(ngx_http_request_t *r,
     ngx_http_variable_value_t *v, uintptr_t data);
+
+int ngx_http_lua_config_ffi_get(ngx_http_request_t *r, const u_char *name,
+    size_t name_len, u_char **value, size_t *value_len, char **err);
+int ngx_http_lua_config_ffi_get_init_configs(
+    ngx_lua_config_ffi_keyval_t *configs, size_t *config_count, char **err);
+int ngx_http_lua_config_ffi_get_upstream(ngx_http_request_t *r,
+    const u_char *name, size_t name_len,
+    ngx_lua_config_ffi_server_t *servers, size_t *server_count,
+    ngx_lua_config_ffi_keyval_t *configs, size_t *config_count,
+    u_char *crc32, size_t crc32_len, char **err);
 
 
 static ngx_command_t  ngx_http_lua_config_commands[] = {
@@ -981,6 +1008,12 @@ ngx_http_lua_upstream_block(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 
     *cf = save;
 
+    if (rv == NGX_CONF_OK && us->keys->nelts > 1) {
+        ngx_qsort(us->keys->elts, us->keys->nelts,
+                  sizeof(ngx_http_lua_config_keyval_t),
+                  ngx_http_lua_upstream_key_cmp);
+    }
+
     return rv;
 }
 
@@ -1363,6 +1396,222 @@ ngx_http_lua_upstream_key_cmp(const void *a, const void *b)
     }
 
     return (int) ka->key.len - (int) kb->key.len;
+}
+
+
+int
+ngx_http_lua_config_ffi_get(ngx_http_request_t *r, const u_char *name,
+    size_t name_len, u_char **value, size_t *value_len, char **err)
+{
+    ngx_str_t  val;
+    ngx_int_t  rc;
+
+    if (value == NULL || value_len == NULL) {
+        if (err != NULL) {
+            *err = "invalid output buffer";
+        }
+
+        return NGX_ERROR;
+    }
+
+    if (r == NULL) {
+        return NGX_DECLINED;
+    }
+
+    rc = ngx_http_lua_config_get_value_internal(r, (u_char *) name, name_len,
+                                                 &val);
+    if (rc == NGX_OK) {
+        *value = val.data;
+        *value_len = val.len;
+
+    } else if (rc == NGX_ERROR && err != NULL) {
+        *err = "failed to evaluate value";
+    }
+
+    return (int) rc;
+}
+
+
+int
+ngx_http_lua_config_ffi_get_init_configs(
+    ngx_lua_config_ffi_keyval_t *configs, size_t *config_count, char **err)
+{
+    ngx_http_lua_config_main_conf_t  *lmcf;
+    ngx_keyval_t                     *kv;
+    size_t                            capacity, required;
+    ngx_uint_t                        i;
+
+    if (config_count == NULL) {
+        if (err != NULL) {
+            *err = "config count is required";
+        }
+
+        return NGX_ERROR;
+    }
+
+    lmcf = ngx_http_cycle_get_module_main_conf(ngx_cycle,
+                                               ngx_http_lua_config_module);
+
+    required = (lmcf != NULL && lmcf->keys != NULL)
+               ? lmcf->keys->nelts : 0;
+    capacity = *config_count;
+    *config_count = required;
+
+    if (configs == NULL) {
+        return NGX_OK;
+    }
+
+    if (capacity < required) {
+        if (err != NULL) {
+            *err = "config buffer is too small";
+        }
+
+        return NGX_AGAIN;
+    }
+
+    if (required == 0) {
+        return NGX_OK;
+    }
+
+    kv = lmcf->keys->elts;
+    for (i = 0; i < required; i++) {
+        configs[i].key = kv[i].key;
+        configs[i].value = kv[i].value;
+    }
+
+    return NGX_OK;
+}
+
+
+int
+ngx_http_lua_config_ffi_get_upstream(ngx_http_request_t *r,
+    const u_char *name, size_t name_len,
+    ngx_lua_config_ffi_server_t *servers, size_t *server_count,
+    ngx_lua_config_ffi_keyval_t *configs, size_t *config_count,
+    u_char *crc32, size_t crc32_len, char **err)
+{
+    ngx_http_lua_config_srv_conf_t  *lscf;
+    ngx_http_lua_upstream_t         *us;
+    ngx_http_lua_upstream_server_t  *us_servers;
+    ngx_http_lua_config_keyval_t    *kv;
+    ngx_http_lua_config_cmd_t       *cmds;
+    ngx_str_t                        val;
+    ngx_uint_t                       key, i;
+    size_t                           server_capacity, config_capacity;
+    size_t                           required_servers, required_configs;
+    uint32_t                         crc;
+    u_char                           num_buf[NGX_INT_T_LEN];
+    size_t                           num_len;
+
+    if (server_count == NULL || config_count == NULL) {
+        if (err != NULL) {
+            *err = "server and config counts are required";
+        }
+
+        return NGX_ERROR;
+    }
+
+    if (r == NULL) {
+        return NGX_DECLINED;
+    }
+
+    lscf = ngx_http_get_module_srv_conf(r, ngx_http_lua_config_module);
+    if (lscf == NULL || lscf->upstreams == NULL
+        || lscf->hash.buckets == NULL)
+    {
+        return NGX_DECLINED;
+    }
+
+    key = ngx_hash_key((u_char *) name, name_len);
+    us = ngx_hash_find(&lscf->hash, key, (u_char *) name, name_len);
+    if (us == NULL) {
+        return NGX_DECLINED;
+    }
+
+    required_servers = us->servers->nelts;
+    required_configs = us->keys->nelts;
+    server_capacity = *server_count;
+    config_capacity = *config_count;
+    *server_count = required_servers;
+    *config_count = required_configs;
+
+    if (servers == NULL && configs == NULL && crc32 == NULL) {
+        return NGX_OK;
+    }
+
+    if ((required_servers != 0
+         && (servers == NULL || server_capacity < required_servers))
+        || (required_configs != 0
+            && (configs == NULL || config_capacity < required_configs)))
+    {
+        if (err != NULL) {
+            *err = "upstream output buffer is too small";
+        }
+
+        return NGX_AGAIN;
+    }
+
+    if (crc32 == NULL || crc32_len < 8) {
+        if (err != NULL) {
+            *err = "crc32 buffer is too small";
+        }
+
+        return NGX_AGAIN;
+    }
+
+    ngx_crc32_init(crc);
+    ngx_crc32_update(&crc, us->name.data, us->name.len);
+
+    us_servers = us->servers->elts;
+    for (i = 0; i < required_servers; i++) {
+        servers[i].host = us_servers[i].host;
+        servers[i].port = us_servers[i].port;
+        servers[i].level = us_servers[i].level;
+        servers[i].weight = us_servers[i].weight;
+        servers[i].down = us_servers[i].down;
+
+        ngx_crc32_update(&crc, (u_char *) "|", 1);
+        ngx_crc32_update(&crc, us_servers[i].host.data,
+                         us_servers[i].host.len);
+        ngx_crc32_update(&crc, (u_char *) ":", 1);
+        num_len = ngx_sprintf(num_buf, "%ui", us_servers[i].port) - num_buf;
+        ngx_crc32_update(&crc, num_buf, num_len);
+        ngx_crc32_update(&crc, (u_char *) ":", 1);
+        num_len = ngx_sprintf(num_buf, "%ui", us_servers[i].level) - num_buf;
+        ngx_crc32_update(&crc, num_buf, num_len);
+        ngx_crc32_update(&crc, (u_char *) ":", 1);
+        num_len = ngx_sprintf(num_buf, "%ui", us_servers[i].weight) - num_buf;
+        ngx_crc32_update(&crc, num_buf, num_len);
+        ngx_crc32_update(&crc, (u_char *) ":", 1);
+        ngx_crc32_update(&crc, us_servers[i].down
+                               ? (u_char *) "1" : (u_char *) "0", 1);
+    }
+
+    kv = us->keys->elts;
+    for (i = 0; i < required_configs; i++) {
+        cmds = kv[i].cmds->elts;
+
+        if (ngx_http_complex_value(r, cmds[0].value, &val) != NGX_OK) {
+            if (err != NULL) {
+                *err = "failed to evaluate upstream value";
+            }
+
+            return NGX_ERROR;
+        }
+
+        configs[i].key = kv[i].key;
+        configs[i].value = val;
+
+        ngx_crc32_update(&crc, (u_char *) "|", 1);
+        ngx_crc32_update(&crc, kv[i].key.data, kv[i].key.len);
+        ngx_crc32_update(&crc, (u_char *) "=", 1);
+        ngx_crc32_update(&crc, val.data, val.len);
+    }
+
+    ngx_crc32_final(crc);
+    (void) ngx_sprintf(crc32, "%08xD", crc);
+
+    return NGX_OK;
 }
 
 
