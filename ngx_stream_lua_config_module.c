@@ -15,8 +15,8 @@
 #include <lauxlib.h>
 #include "ngx_stream_lua_api.h"
 
-#if (NGX_CONDITION)
-#include <ngx_stream_condition_module.h>
+#if (NGX_EXPR)
+#include <ngx_stream_expr_module.h>
 #endif
 
 
@@ -25,8 +25,8 @@ ngx_module_t  ngx_stream_lua_config_module;
 
 typedef struct {
     ngx_stream_complex_value_t *value;     /* complex value */
-#if (NGX_CONDITION)
-    ngx_condition_expr_id_t     expr_id;   /* associated expression */
+#if (NGX_EXPR)
+    ngx_expr_when_id_t          expr_id;   /* associated expression */
 #else
     ngx_stream_complex_value_t *filter;    /* filter complex value */
     ngx_uint_t                  negative;  /* negative filter */
@@ -132,7 +132,7 @@ static ngx_command_t  ngx_stream_lua_config_commands[] = {
 
     { ngx_string("lua_config"),
       NGX_STREAM_MAIN_CONF|NGX_STREAM_SRV_CONF
-#if (NGX_CONDITION)
+#if (NGX_EXPR)
                            |NGX_STREAM_MAIN_WHEN_CONF
                            |NGX_STREAM_SRV_WHEN_CONF
 #endif
@@ -501,8 +501,8 @@ ngx_stream_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return NGX_CONF_ERROR;
     }
 
-#if (NGX_CONDITION)
-    lcmd->expr_id = ngx_condition_get_associated_expr_id(cf);
+#if (NGX_EXPR)
+    lcmd->expr_id = ngx_expr_get_associated_when_id(cf);
 #else
     lcmd->negative = 0;
     lcmd->filter = NULL;
@@ -510,7 +510,7 @@ ngx_stream_lua_config_directive(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 
     last = cf->args->nelts - 1;
 
-#if (NGX_CONDITION)
+#if (NGX_EXPR)
     if (ngx_strncmp(value[last].data, "if=", 3) == 0
         || ngx_strncmp(value[last].data, "if!=", 4) == 0)
     {
@@ -1172,8 +1172,8 @@ ngx_stream_lua_upstream(ngx_conf_t *cf, ngx_command_t *dummy, void *conf)
         return NGX_CONF_ERROR;
     }
 
-#if (NGX_CONDITION)
-    lcmd->expr_id = NGX_CONDITION_NO_EXPR_ID;
+#if (NGX_EXPR)
+    lcmd->expr_id = NGX_EXPR_NO_WHEN_ID;
 #else
     lcmd->negative = 0;
     lcmd->filter = NULL;
@@ -1284,9 +1284,8 @@ ngx_stream_lua_config_get_value_internal(ngx_stream_session_t *s, u_char *name,
 
     cmds = kv->cmds->elts;
     for (i = 0; i < kv->cmds->nelts; i++) {
-#if (NGX_CONDITION)
-        if (ngx_stream_condition_get_expr_result(s, cmds[i].expr_id)
-            != NGX_CONDITION_EXPR_HIT)
+#if (NGX_EXPR)
+        if (ngx_stream_expr_get_result(s, cmds[i].expr_id) != NGX_EXPR_WHEN_HIT)
         {
             continue;
         }

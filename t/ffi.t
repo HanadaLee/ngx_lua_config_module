@@ -68,7 +68,7 @@ true
 
 === TEST 2: FFI preserves conditional fallback order
 --- config
-    condition selected str_eq $arg_mode ffi;
+    expr selected str_eq $arg_mode ffi;
 
     when selected {
         lua_config target conditional;

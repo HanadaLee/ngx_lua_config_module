@@ -153,7 +153,7 @@ subsystem (for example, with `--with-stream`) and build with
 
 Install `lualib/resty/config.lua` into the OpenResty Lua library path (normally `lualib/resty/config.lua` under the OpenResty prefix) to use the FFI API.
 
-To enable named conditions, build `ngx_condition_module` and this module statically in the same nginx configuration.
+To enable named conditions, build `ngx_expr_module` and this module statically in the same nginx configuration.
 
 ### Stream dependency
 
@@ -186,11 +186,11 @@ not require this Stream-specific patch.
 Conditional syntax is selected at compile time and has the same behavior in
 both HTTP and Stream:
 
-- With `ngx_condition_module`, use named `condition` expressions and place
+- With `ngx_expr_module`, use named `expr` expressions and place
   `lua_config` inside `when` blocks. HTTP supports `http`, `server`, and
   `location` `when` contexts; Stream supports `stream` and `server` `when`
   contexts. Legacy `if=` and `if!=` parameters are rejected.
-- Without `ngx_condition_module`, `when` is unavailable and legacy `if=`/`if!=` parameters remain supported by `lua_config`.
+- Without `ngx_expr_module`, `when` is unavailable and legacy `if=`/`if!=` parameters remain supported by `lua_config`.
 
 When a conditional `lua_config` does not match, the next definition of the same key is evaluated. If no definition matches, that key lookup returns `nil`.
 
@@ -213,13 +213,13 @@ Defines a key-value configuration item. The `key` parameter may only contain
 lowercase letters, numbers, and underscores. The `string` parameters can
 contain variables. Multiple `string` parameters are concatenated using a
 `separator`. The default separator is `,`.
-Legacy `if=` matches a non-empty value other than `"0"`; `if!=` matches an empty value or `"0"`. These parameters are available only without `ngx_condition_module`.
+Legacy `if=` matches a non-empty value other than `"0"`; `if!=` matches an empty value or `"0"`. These parameters are available only without `ngx_expr_module`.
 
 **HTTP example:**
 
 ```nginx
 lua_config data_source primary;
-condition has_test_arg !is_empty $arg_test;
+expr has_test_arg !is_empty $arg_test;
 when has_test_arg {
     lua_config set_header $arg_test;
 }
@@ -231,7 +231,7 @@ lua_config cache_timeout 300s;
 
 ```nginx
 stream {
-    condition has_ssl_protocol !is_empty $ssl_preread_protocol;
+    expr has_ssl_protocol !is_empty $ssl_preread_protocol;
     when has_ssl_protocol {
         lua_config protocol $ssl_preread_protocol;
     }

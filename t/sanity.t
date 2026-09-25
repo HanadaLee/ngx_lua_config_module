@@ -72,7 +72,7 @@ location
 
 === TEST 3: first matching conditional value wins
 --- config
-    condition selected str_in $arg_mode alt other;
+    expr selected str_in $arg_mode alt other;
 
     when selected {
         lua_config target conditional;
@@ -96,7 +96,7 @@ conditional
 
 === TEST 4: fallback is used when the condition misses
 --- config
-    condition selected str_in $arg_mode alt other;
+    expr selected str_in $arg_mode alt other;
 
     when selected {
         lua_config target conditional;
