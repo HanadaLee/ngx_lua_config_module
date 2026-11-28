@@ -49,6 +49,7 @@ configure_args+=("--with-ld-opt=-Wl,-rpath,$LUAJIT_LIB")
 configure_args+=(--add-module="$module_root/.ci/lua-nginx-module")
 configure_args+=(--add-module="$module_root/.ci/stream-lua-nginx-module")
 configure_args+=(--add-module="$module_root")
+configure_args+=(--add-module="$module_root/t/parse")
 
 cd "$nginx_source"
 sh ./configure "${configure_args[@]}"
