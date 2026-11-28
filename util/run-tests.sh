@@ -73,4 +73,4 @@ if (( ${#tests[@]} == 0 )); then
     echo "No tests selected" >&2
     exit 1
 fi
-prove -v "${tests[@]}"
+BENCH_ITERATIONS=50 prove -v "${tests[@]}" bench/benchmark.t
