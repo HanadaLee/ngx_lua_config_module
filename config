@@ -2,8 +2,12 @@ ngx_addon_name=ngx_lua_config_module
 HTTP_LUA_CONFIG_SRCS="$ngx_addon_dir/ngx_http_lua_config_module.c"
 STREAM_LUA_CONFIG_SRCS="$ngx_addon_dir/ngx_stream_lua_config_module.c"
 
-ngx_lua_config_srcs="$ngx_addon_dir/ngx_lua_config_parse.c"
-ngx_module_deps="$ngx_addon_dir/ngx_lua_config_parse.h"
+ngx_lua_config_srcs="$ngx_addon_dir/ngx_lua_config_schema.c \
+                     $ngx_addon_dir/ngx_lua_config_record.c \
+                     $ngx_addon_dir/ngx_lua_config_parse.c"
+ngx_module_deps="$ngx_addon_dir/ngx_lua_config_schema.h \
+                 $ngx_addon_dir/ngx_lua_config_record.h \
+                 $ngx_addon_dir/ngx_lua_config_parse.h"
 
 if test -n "$ngx_module_link"; then
     if [ "$HTTP" = YES ]; then

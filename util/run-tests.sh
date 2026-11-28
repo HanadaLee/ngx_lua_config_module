@@ -56,17 +56,11 @@ sh ./configure "${configure_args[@]}"
 make -j"$build_jobs"
 
 export TEST_NGINX_BINARY="$nginx_source/objs/nginx"
-export PERL5LIB="$module_root/.ci/test-nginx/lib"
 export TMPDIR="$(mktemp -d /tmp/nginx-module-test.XXXXXX)"
-export TEST_NGINX_LEAVE=1
-export TEST_NGINX_SERVROOT="$TMPDIR/servroot"
 collect_logs() {
     find "$TMPDIR" -type f -name '*.log' -exec cp --parents {} "$test_output/" \;
 }
 trap collect_logs EXIT
-if [[ "$(id -u)" == 0 ]]; then
-    export TEST_NGINX_GLOBALS="${TEST_NGINX_GLOBALS:-user root;}"
-fi
 "$TEST_NGINX_BINARY" -V
 
 cd "$module_root"

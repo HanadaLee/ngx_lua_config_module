@@ -7,7 +7,7 @@ on:
     inputs:
       nginx_ref:
         description: nginx-ext branch, tag or commit
-        default: '1.31.7'
+        default: '1.31.10'
         required: true
         type: string
 
@@ -23,6 +23,10 @@ jobs:
     if: github.repository == 'HanadaLee/ngx_lua_config_module'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        expr: [enabled, disabled]
     steps:
       - name: Check out module
         uses: actions/checkout@v6
@@ -33,7 +37,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: HanadaLee/nginx-ext
-          ref: ${{ inputs.nginx_ref || '1.31.7' }}
+          ref: ${{ inputs.nginx_ref || '1.31.10' }}
           path: .ci/nginx
           persist-credentials: false
 
@@ -80,13 +84,6 @@ jobs:
           path: .ci/lua-resty-lrucache
           persist-credentials: false
 
-      - name: Check out test-nginx
-        uses: actions/checkout@v6
-        with:
-          repository: openresty/test-nginx
-          path: .ci/test-nginx
-          persist-credentials: false
-
       - name: Check out the Stream Lua API patch
         uses: actions/checkout@v6
         with:
@@ -106,25 +103,18 @@ jobs:
             libssl-dev \
             zlib1g-dev \
             perl \
-            pkg-config \
-            libtest-base-perl \
-            libtext-diff-perl \
-            libtest-longstring-perl \
-            libwww-perl \
-            libipc-run-perl \
-            libio-socket-ssl-perl \
-            liblist-moreutils-perl
+            pkg-config
 
       - name: Build and test
         env:
-          TEST_EXPR: enabled
+          TEST_EXPR: ${{ matrix.expr }}
         run: bash util/run-tests.sh
 
       - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-logs-enabled
+          name: test-logs-${{ matrix.expr }}
           path: |
             .ci/test-output/**/*.log
             .ci/test-output/run.log

@@ -1,179 +1,65 @@
-# vim:set ft= ts=4 sw=4 et:
+use strict;
+use warnings;
+use File::Temp qw(tempdir);
+use Test::More;
 
-BEGIN {
-    $ENV{TEST_NGINX_RESTY_LUALIB} ||= "/usr/local/openresty/lualib";
-    $ENV{TEST_NGINX_INIT_BY_LUA} =
-        "package.path = '$ENV{TEST_NGINX_RESTY_LUALIB}/?.lua;' "
-        . ".. (package.path or ''); require 'resty.core'";
+my $nginx = $ENV{TEST_NGINX_BINARY} || 'nginx';
+my $prefix = tempdir(CLEANUP => 1);
+mkdir "$prefix/logs" or die $!;
+
+sub check {
+    my ($label, $subsystem, $body, $error) = @_;
+    open my $file, '>', "$prefix/nginx.conf" or die $!;
+    print {$file} "error_log stderr; events {} $subsystem { $body }\n";
+    close $file or die $!;
+    my $pid = fork();
+    die $! unless defined $pid;
+    if (!$pid) {
+        open STDERR, '>', "$prefix/log" or die $!;
+        exec {$nginx} $nginx, '-t', '-p', "$prefix/", '-c', "$prefix/nginx.conf";
+        die $!;
+    }
+    waitpid $pid, 0;
+    my $status = $?;
+    open my $log, '<', "$prefix/log" or die $!;
+    my $msg = do { local $/; <$log> };
+    ok(defined($error) ? ($status != 0 && $msg =~ $error) : $status == 0,
+       "$subsystem: $label") or diag $msg;
 }
 
-use Test::Nginx::Socket::Lua;
-
-repeat_each(1);
-plan tests => repeat_each() * blocks() * 3;
-
-no_long_string();
-run_tests();
-
-__DATA__
-
-=== TEST 1: config values, variables, separators, and init config
---- http_config
-    lua_init_config app test service separator=-;
-    lua_config inherited http;
---- config
-    lua_config joined first $arg_part separator=|;
-
-    location = /t {
-        content_by_lua_block {
-            local config = require "ngx.lua_config"
-            local init = config.get_init_configs()
-
-            ngx.say(config.get("inherited"))
-            ngx.say(config.get("joined"))
-            ngx.say(ngx.var.lua_config_joined)
-            ngx.say(init.app)
-        }
-    }
---- request
-GET /t?part=second
---- response_body
-http
-first|second
-first|second
-test-service
---- no_error_log
-[error]
-
-
-
-=== TEST 2: location config overrides inherited values
---- config
-    lua_config scope server;
-
-    location = /t {
-        lua_config scope location;
-
-        content_by_lua_block {
-            local config = require "ngx.lua_config"
-            ngx.say(config.get("scope"))
-            ngx.say(ngx.var.lua_config_scope)
-        }
-    }
---- request
-GET /t
---- response_body
-location
-location
---- no_error_log
-[error]
-
-
-
-=== TEST 3: first matching conditional value wins
---- config
-    expr selected str_in $arg_mode alt other;
-
-    when selected {
-        lua_config target conditional;
-    }
-
-    lua_config target fallback;
-
-    location = /t {
-        content_by_lua_block {
-            ngx.say(require("ngx.lua_config").get("target"))
-        }
-    }
---- request
-GET /t?mode=alt
---- response_body
-conditional
---- no_error_log
-[error]
-
-
-
-=== TEST 4: fallback is used when the condition misses
---- config
-    expr selected str_in $arg_mode alt other;
-
-    when selected {
-        lua_config target conditional;
-    }
-
-    lua_config target fallback;
-
-    location = /t {
-        content_by_lua_block {
-            ngx.say(require("ngx.lua_config").get("target"))
-        }
-    }
---- request
-GET /t?mode=plain
---- response_body
-fallback
---- no_error_log
-[error]
-
-
-
-=== TEST 5: Lua upstream config exposes servers and request values
---- http_config
-    lua_upstream backend {
-        server 127.0.0.1:8080 level=2 weight=5;
-        server 127.0.0.2:8081 down;
-        connect_timeout $arg_timeout;
-    }
---- config
-    location = /t {
-        content_by_lua_block {
-            local config = require "ngx.lua_config"
-            local upstream = assert(config.get_upstream("backend"))
-            local first = upstream.servers[1]
-            local second = upstream.servers[2]
-
-            ngx.say(upstream.name)
-            ngx.say(first.host, ":", first.port, ":", first.level,
-                    ":", first.weight, ":", first.down)
-            ngx.say(second.host, ":", second.port, ":", second.level,
-                    ":", second.weight, ":", second.down)
-            ngx.say(upstream.connect_timeout)
-            ngx.say(upstream.crc32:match("^[0-9a-f]+$") ~= nil)
-            ngx.say(config.get_upstream("missing") == nil)
-        }
-    }
---- request
-GET /t?timeout=250ms
---- response_body
-backend
-127.0.0.1:8080:2:5:false
-127.0.0.2:8081:1:1:true
-250ms
-true
-true
---- no_error_log
-[error]
-
-
-
-=== TEST 6: missing keys and argument validation
---- config
-    location = /t {
-        content_by_lua_block {
-            local config = require "ngx.lua_config"
-            local ok, err = pcall(config.get)
-
-            ngx.say(config.get("missing") == nil)
-            ngx.say(ok)
-            ngx.say(err:find("exactly one argument expected", 1, true) ~= nil)
-        }
-    }
---- request
-GET /t
---- response_body
-true
-false
-true
---- no_error_log
-[error]
+for my $sub (qw(http stream)) {
+    my $ctx = "context $sub;";
+    my $schema = "lua_config_schema x { $ctx argument n int; }";
+    my $field = sub { return "lua_config_schema x { $ctx $_[0] }" };
+    check('literal', $sub, "$schema lua_config x -23;", undef);
+    check('undeclared', $sub, 'lua_config x one;', qr/unknown Lua directive/);
+    check('wrong namespace', $sub, "$schema lua_upstream g { x 1; }", qr/is not allowed here/);
+    check('scope frozen', $sub, "$schema lua_config x 1; lua_config_schema y { $ctx }", qr/frozen at/);
+    check('group freezes declarations', $sub, "lua_upstream app {} $schema", qr/frozen at/);
+    check('duplicate definition', $sub, "$schema $schema", qr/duplicate schema/);
+    check('separate namespaces', $sub, "$schema lua_config_schema x { context lua_upstream; }", undef);
+    check('overlap', $sub, "$schema lua_config_schema x { context $sub lua_upstream; }", qr/duplicate schema/);
+    check('scalar rejects duplicate', $sub, "$schema lua_config x 0; lua_config x 0;", qr/duplicate/);
+    check('bad literal', $sub, "$schema lua_config x bad;", qr/invalid field/);
+    check('dynamic binding', $sub, $field->('argument value size complex;') . ' lua_config x $not_defined_z;', qr/unknown.*variable/);
+    check('required context', $sub, 'lua_config_schema x {}', qr/requires context/);
+    check('allowed variants', $sub, $field->('variant off {} variant on { option n int required; option log; }') . ' lua_config x on log n=0;', undef);
+    check('unknown variant', $sub, $field->('variant on {}') . ' lua_config x off;', qr/invalid arguments/);
+    check('nested variants', $sub, $field->('variant on { variant off {} }'), qr/not allowed/);
+    check('field and variant', $sub, $field->('argument name string; variant on {}'), qr/mixed field/);
+    check('required option', $sub, $field->('option title string required;') . ' lua_config x;', qr/invalid field/);
+    check('double option', $sub, $field->('option enabled;') . ' lua_config x enabled enabled;', qr/invalid field/);
+    check('invalid tail', $sub, $field->('argument v string rest; option named;'), qr/incompatible/);
+    check('enum default', $sub, $field->('option status int enum=301 enum=302 default=303;'), qr/invalid field default/);
+    check('number enum duplicates', $sub, $field->('argument n number enum=.5 enum=0.50;'), qr/duplicate enum/);
+    check('unit bounds', $sub, $field->('argument n msec min=2s max=1900ms;'), qr/maximum below minimum/);
+    check('variable in unused field default', $sub, $field->('option n string complex default=$hostname;'), qr/invalid field default/);
+    check('key type', $sub, $field->('key n; argument n sec;'), qr/invalid key/);
+    check('nocase int', $sub, $field->('key n nocase; argument n int;'), qr/invalid key/);
+    check('integer key normalization', $sub, $field->('key n; argument n int;') . ' lua_config x 0404; lua_config x 404;', qr/duplicate/);
+    check('empty string key', $sub, $field->('key name; argument name string;') . ' lua_config x "";', qr/invalid field/);
+    check('default record', $sub, $field->('argument n int; default bad;'), qr/invalid field/);
+    check('fixed group inheritance', $sub, 'lua_config_schema s { context lua_upstream; match all merge_before; }', qr/requires a parent/);
+    check('old init removed', $sub, 'lua_init_config removed v;', qr/unknown directive/);
+}
+done_testing();
