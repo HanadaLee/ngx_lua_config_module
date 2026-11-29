@@ -206,7 +206,13 @@ ngx_http_lua_config_upstream(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 static ngx_int_t
 ngx_http_lua_config_eval(void *request, void *script, ngx_str_t *value)
 {
-    return ngx_http_complex_value(request, script, value);
+    ngx_http_request_t  *r = request;
+
+    if (r->variables == NULL) {
+        return NGX_ERROR;
+    }
+
+    return ngx_http_complex_value(r, script, value);
 }
 
 
@@ -214,8 +220,13 @@ static ngx_int_t
 ngx_http_lua_config_match(void *request, ngx_uint_t condition)
 {
 #if (NGX_EXPR)
-    return request != NULL && ngx_http_expr_get_result(request, condition)
-                              == NGX_EXPR_WHEN_HIT;
+    ngx_http_request_t  *r = request;
+
+    if (r == NULL || r->variables == NULL) {
+        return NGX_ERROR;
+    }
+
+    return ngx_http_expr_get_result(r, condition) == NGX_EXPR_WHEN_HIT;
 #else
     return 0;
 #endif
@@ -286,10 +297,10 @@ ngx_http_lua_config_ffi_group(ngx_http_request_t *r, u_char *name, size_t len)
 }
 
 
-ngx_lua_config_record_t *
-ngx_http_lua_config_ffi_select(ngx_http_request_t *r,
+int
+ngx_http_lua_config_ffi_find(ngx_http_request_t *r,
     ngx_lua_config_scope_t *scope, ngx_lua_config_rule_t *rule, u_char *data,
-    size_t len)
+    size_t len, ngx_lua_config_record_t **record)
 {
     ngx_str_t  key;
 
@@ -299,28 +310,21 @@ ngx_http_lua_config_ffi_select(ngx_http_request_t *r,
     if (scope == NULL) {
         scope = ngx_http_lua_config_ffi_scope(r, rule);
         if (scope == NULL) {
-            return NULL;
+            return NGX_DECLINED;
         }
     }
 
     return ngx_lua_config_first(scope, rule, data ? &key : NULL, r,
-                                ngx_http_lua_config_match);
+                                ngx_http_lua_config_match, record);
 }
 
 
-ngx_lua_config_record_t *
-ngx_http_lua_config_ffi_hit(ngx_http_request_t *r, ngx_lua_config_record_t *rec,
-    int keyed)
+int
+ngx_http_lua_config_ffi_next(ngx_http_request_t *r,
+    ngx_lua_config_record_t *rec, int keyed, ngx_lua_config_record_t **record)
 {
-    for (/* void */; rec; rec = keyed ? rec->next_key : rec->next) {
-        if (rec->condition == NGX_LUA_CONFIG_UNCONDITIONAL
-            || ngx_http_lua_config_match(r, rec->condition))
-        {
-            return rec;
-        }
-    }
-
-    return NULL;
+    return ngx_lua_config_next(rec, keyed, r,
+                               ngx_http_lua_config_match, record);
 }
 
 
@@ -339,6 +343,9 @@ int
 ngx_http_lua_config_ffi_matches(ngx_http_request_t *r,
     ngx_lua_config_record_t *rec)
 {
-    return rec->condition == NGX_LUA_CONFIG_UNCONDITIONAL
-           || ngx_http_lua_config_match(r, rec->condition);
+    if (rec->condition == NGX_LUA_CONFIG_UNCONDITIONAL) {
+        return 1;
+    }
+
+    return ngx_http_lua_config_match(r, rec->condition);
 }

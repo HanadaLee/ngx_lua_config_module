@@ -17,6 +17,10 @@ mkdir "$prefix/logs" or die $!;
 chmod 0755, $prefix;
 my $master;
 END { if ($master) { kill 'TERM', $master; waitpid $master, 0; } }
+system('openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt',
+       'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj',
+       '/CN=localhost', '-keyout', "$prefix/server.key", '-out', "$prefix/server.crt")
+    == 0 or die 'cannot generate test certificate';
 my $version = 0;
 sub configure {
     my ($suffix) = @_;
@@ -41,11 +45,53 @@ sub configure {
         print {$fh} "lua_config_schema score { context http; argument value number complex min=-0.5 max=1.25; }\n" if $sub eq 'http';
         print {$fh} "lua_config_schema words { context $sub; argument values string rest; }\n";
         print {$fh} "lua_config_schema conditional { context $ctx; when on; argument value string; }\n" if $expr;
+        if ($sub eq 'http' && $expr) {
+            print {$fh} 'lua_config_schema flags { context http server; when on; match all; argument name string; } ';
+            print {$fh} 'lua_config_schema keys { context http server; when on; match all; key name; argument name string; } ';
+        }
         print {$fh} 'lua_config score $arg_score; ' if $sub eq 'http';
         print {$fh} 'lua_config inherited root; lua_config total 1; ';
         print {$fh} 'lua_config words "x=y,z" "" $literal; lua_config actions parent; lua_config items A 1; lua_config items B 2; ';
         print {$fh} "lua_config item 40 $v; lua_upstream app { server 127.0.0.1:81; server unix:/sock down weight=2; options learn a=$v b=bad-\${hostname}; }\n";
         if ($sub eq 'http') {
+            print {$fh} "server { listen unix:$prefix/tls.sock ssl; ssl_certificate $prefix/server.crt; ssl_certificate_key $prefix/server.key;\n";
+            print {$fh} 'lua_config item 41 "v$1"; ';
+            if ($expr) {
+                print {$fh} <<'WHEN';
+                expr yes str_eq a a;
+                when yes { lua_config conditional yes; lua_config flags x; lua_config keys x; }
+                lua_config conditional fallback;
+WHEN
+            }
+            print {$fh} <<'HELLO';
+                ssl_client_hello_by_lua_block {
+                    local c = require 'resty.config'
+                    assert(c.bind('inherited'):select():get('value') == 'root')
+                    local value, err = c.bind('item'):select(41):get('x')
+                    assert(value == nil and err == 'invalid or unavailable field: x', err)
+HELLO
+            if ($expr) {
+                print {$fh} <<'CONDITIONS';
+                    local v, err = c.bind('conditional'):select()
+                    assert(v == nil and err == 'condition unavailable: conditional')
+                    for _, name in ipairs({'flags', 'keys'}) do
+                        local it = assert(c.bind(name):each())
+                        v, err = it:next()
+                        assert(v == nil and err == 'condition unavailable: ' .. name)
+                        v, err = it:next()
+                        assert(v == nil and err == nil)
+                    end
+CONDITIONS
+            }
+            print {$fh} <<'HTTPS';
+                }
+                location / { content_by_lua_block {
+                    local c = require 'resty.config'
+                    assert(c.bind('item'):select(41):get('x') == 'v')
+                    ngx.say('tls-ok')
+                } }
+            }
+HTTPS
             print {$fh} 'lua_upstream learned { sticky learn create=$upstream_cookie_session lookup=$cookie_session; } ';
             print {$fh} "server { listen unix:$prefix/origin.sock; add_header Set-Cookie 'session=issued; Path=/'; return 200 origin; }\n";
         }
@@ -172,6 +218,10 @@ configure();
 $master = fork(); die $! unless defined $master;
 if (!$master) { exec {$nginx} $nginx, '-p', "$prefix/", '-c', "$prefix/nginx.conf"; die $!; }
 for my $sub (qw(http stream)) { ok(ready($sub,0), "$sub: typed reads, iteration and scopes"); }
+open my $https, '-|', 'curl', '-kfsS', '--noproxy', '*', '--max-time', '5',
+    '--unix-socket', "$prefix/tls.sock", 'https://localhost/' or die $!;
+is(do { local $/; <$https> }, "tls-ok\n", 'TLS callback handles unavailable variables; HTTP reads remain available');
+ok(close($https), 'TLS connection completed');
 like(probe('http', '/learn'), qr/^X-Learned: issued\r$/mi, 'selected record reads the issued upstream cookie at response time');
 like(probe('http', '/jump'), qr/inner\n\z/, 'internal redirect selects target location');
 $version=1; configure(); kill 'HUP',$master;

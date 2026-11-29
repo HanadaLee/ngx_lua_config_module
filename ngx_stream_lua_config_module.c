@@ -299,10 +299,10 @@ ngx_stream_lua_config_ffi_group(ngx_stream_lua_request_t *r, u_char *name,
 }
 
 
-ngx_lua_config_record_t *
-ngx_stream_lua_config_ffi_select(ngx_stream_lua_request_t *r,
+int
+ngx_stream_lua_config_ffi_find(ngx_stream_lua_request_t *r,
     ngx_lua_config_scope_t *scope, ngx_lua_config_rule_t *rule, u_char *data,
-    size_t len)
+    size_t len, ngx_lua_config_record_t **record)
 {
     ngx_str_t  key;
 
@@ -312,30 +312,22 @@ ngx_stream_lua_config_ffi_select(ngx_stream_lua_request_t *r,
     if (scope == NULL) {
         scope = ngx_stream_lua_config_ffi_scope(r, rule);
         if (scope == NULL) {
-            return NULL;
+            return NGX_DECLINED;
         }
     }
 
     return ngx_lua_config_first(scope, rule, data ? &key : NULL,
                                 r ? r->session : NULL,
-                                ngx_stream_lua_config_match);
+                                ngx_stream_lua_config_match, record);
 }
 
 
-ngx_lua_config_record_t *
-ngx_stream_lua_config_ffi_hit(ngx_stream_lua_request_t *r,
-    ngx_lua_config_record_t *rec, int keyed)
+int
+ngx_stream_lua_config_ffi_next(ngx_stream_lua_request_t *r,
+    ngx_lua_config_record_t *rec, int keyed, ngx_lua_config_record_t **record)
 {
-    for (/* void */; rec; rec = keyed ? rec->next_key : rec->next) {
-        if (rec->condition == NGX_LUA_CONFIG_UNCONDITIONAL
-            || ngx_stream_lua_config_match(r ? r->session : NULL,
-                                           rec->condition))
-        {
-            return rec;
-        }
-    }
-
-    return NULL;
+    return ngx_lua_config_next(rec, keyed, r ? r->session : NULL,
+                               ngx_stream_lua_config_match, record);
 }
 
 

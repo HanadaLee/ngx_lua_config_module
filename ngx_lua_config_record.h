@@ -113,9 +113,12 @@ char *ngx_lua_config_group_block(ngx_conf_t *cf, ngx_lua_config_main_t *main,
     ngx_lua_config_scope_t *scope);
 ngx_lua_config_scope_t *ngx_lua_config_group_find(ngx_lua_config_scope_t *scope,
     ngx_str_t *name);
-ngx_lua_config_record_t *ngx_lua_config_first(ngx_lua_config_scope_t *scope,
+ngx_int_t ngx_lua_config_first(ngx_lua_config_scope_t *scope,
     ngx_lua_config_rule_t *rule, ngx_str_t *key, void *request,
-    ngx_lua_config_match_pt match);
+    ngx_lua_config_match_pt match, ngx_lua_config_record_t **record);
+ngx_int_t ngx_lua_config_next(ngx_lua_config_record_t *r, ngx_uint_t keyed,
+    void *request, ngx_lua_config_match_pt match,
+    ngx_lua_config_record_t **record);
 ngx_lua_config_record_t *ngx_lua_config_ffi_level(ngx_lua_config_scope_t *scope,
     ngx_lua_config_rule_t *rule, u_char *data, size_t len);
 ngx_int_t ngx_lua_config_read(void *request, ngx_pool_t *pool,

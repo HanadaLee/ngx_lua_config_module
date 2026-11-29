@@ -132,7 +132,7 @@ Bind directives once at Lua module scope with `config.bind(name)` or `config.bin
 | `record.variant` | Variant name, or `nil` for an unbranched schema. |
 | `record:get(name)` | Typed field value, or `nil` for an absent optional field. A `rest` field returns a list. |
 
-Runtime failures return `nil, err`. An unknown field, unknown directive, wrong method or wrong key type is a Lua programming error. Without a request, only static, unconditional directives restricted to the subsystem top level can be read. Resolve groups again after an internal redirect if their effective configuration may have changed. Do not share records, groups or iterators across requests or reloads.
+Runtime failures return `nil, err`. In an HTTP context without request variables, such as a Lua ClientHello callback, static values remain available. A field that needs variable expansion or a record that needs a `when` condition returns `nil, err`. An unknown field, unknown directive, wrong method or wrong key type is a Lua programming error. Without a request, only static, unconditional directives restricted to the subsystem top level can be read. Resolve groups again after an internal redirect if their effective configuration may have changed. Do not share records, groups or iterators across requests or reloads.
 
 ## Tests
 

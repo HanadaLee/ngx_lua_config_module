@@ -66,9 +66,9 @@ const cfg_schema_main *@main(REQUEST *);
 const cfg_schema_rule *@bind(const cfg_schema_main *, const char *, size_t, int, int *);
 const cfg_schema_scope *@scope(REQUEST *, const cfg_schema_rule *);
 const cfg_schema_scope *@group(REQUEST *, const char *, size_t);
-const cfg_schema_record *@select(REQUEST *, const cfg_schema_scope *,
-    const cfg_schema_rule *, const char *, size_t);
-const cfg_schema_record *@hit(REQUEST *, const cfg_schema_record *, int);
+int @find(REQUEST *, const cfg_schema_scope *, const cfg_schema_rule *,
+    const char *, size_t, const cfg_schema_record **);
+int @next(REQUEST *, const cfg_schema_record *, int, const cfg_schema_record **);
 int @matches(REQUEST *, const cfg_schema_record *);
 int @read(REQUEST *, const cfg_schema_record *, uintptr_t, size_t, cfg_schema_value *);
 ]]
@@ -79,10 +79,12 @@ local get_main = C[prefix .. "main"]
 local bind = C[prefix .. "bind"]
 local scope = C[prefix .. "scope"]
 local group = C[prefix .. "group"]
-local find = C[prefix .. "select"]
-local hit = C[prefix .. "hit"]
+local find = C[prefix .. "find"]
+local hit = C[prefix .. "next"]
 local matches = C[prefix .. "matches"]
 local read = C[prefix .. "read"]
+local OK, ERROR = ngx.OK, ngx.ERROR
+local record = new("const cfg_schema_record *[1]")
 local flags = new("int[4]")
 local unconditional = cast("uintptr_t", -1)
 local out = new("cfg_schema_value[1]")
@@ -304,9 +306,11 @@ local function select_record(d, g, key, all, upstream)
         return nil, "directive requires a request or session: " .. d.name
     end
     if not all then
-        local v = find(r, g, d.rule, k, k and #k or 0)
-        if v ~= nil then
-            return v
+        local rc = find(r, g, d.rule, k, k and #k or 0, record)
+        if rc == OK then
+            return record[0]
+        elseif rc == ERROR then
+            return nil, "condition unavailable: " .. d.name
         end
         return nil
     end
@@ -390,14 +394,24 @@ function cursor:next()
                     self.pending = v.next_record
                 else
                     self.pending = v.next_record
-                    if v.condition == unconditional or matches(r, v) ~= 0 then
+                    local rc = v.condition == unconditional and 1 or matches(r, v)
+                    if rc == ERROR then
+                        self.done = true
+                        return nil, "condition unavailable: " .. d.name
+                    end
+                    if rc ~= 0 then
                         self.seen[key] = self.generation
                         return v
                     end
                 end
             else
                 if v.condition ~= unconditional then
-                    v = hit(r, v, self.key and 1 or 0)
+                    local rc = hit(r, v, self.key and 1 or 0, record)
+                    if rc == ERROR then
+                        self.done = true
+                        return nil, "condition unavailable: " .. d.name
+                    end
+                    v = rc == OK and record[0] or nil
                 end
                 if v ~= nil then
                     self.pending = self.key and v.next_key or v.next_record
