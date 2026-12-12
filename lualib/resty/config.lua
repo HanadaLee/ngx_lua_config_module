@@ -323,12 +323,13 @@ local function select_record(d, g, key, all, upstream)
     local it = setmetatable({ d = d, key = k, owner = r, phase = get_phase(),
                               loc = loc, generation = 0 }, cursor_mt)
     if d.mode == 2 then
-        local levels = {}
+        local depth = 0
         while loc ~= nil do
-            levels[#levels + 1] = loc
+            depth = depth + 1
+            it[depth] = loc
             loc = loc.parent
         end
-        it.levels, it.pos, it.loc = levels, #levels, nil
+        it.pos, it.loc = depth, nil
     elseif d.mode == 1 and d.key_type ~= 0 and k == nil then
         it.seen = {}
     end
@@ -426,8 +427,8 @@ function cursor:next()
                 return nil
             end
             local loc
-            if self.levels then
-                loc = self.levels[self.pos]
+            if self.pos then
+                loc = self[self.pos]
                 self.pos = self.pos - 1
             else
                 loc = self.loc
