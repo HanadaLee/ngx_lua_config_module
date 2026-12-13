@@ -951,11 +951,13 @@ char *
 ngx_lua_config_scope_init(ngx_conf_t *cf, ngx_lua_config_scope_t *scope,
     ngx_lua_config_scope_t *parent)
 {
-    ngx_array_t              keys;
-    ngx_hash_key_t          *entry;
-    ngx_hash_init_t          hash;
-    ngx_rbtree_node_t       *node;
-    ngx_lua_config_rule_t   *rule;
+    ngx_uint_t                n, merge_before;
+    ngx_array_t               keys;
+    ngx_hash_key_t           *entry;
+    ngx_hash_init_t           hash;
+    ngx_rbtree_node_t        *node;
+    ngx_lua_config_rule_t    *rule;
+    ngx_lua_config_scope_t  **before;
 
     if (parent) {
         ngx_conf_merge_uint_value(scope->max_size, parent->max_size, 512);
@@ -963,6 +965,8 @@ ngx_lua_config_scope_init(ngx_conf_t *cf, ngx_lua_config_scope_t *scope,
                                   ngx_cacheline_size);
         scope->parent = (parent->rules || parent->hash.buckets
                          || parent->groups) ? parent : parent->parent;
+        scope->before = parent->before;
+
     } else {
         ngx_conf_init_uint_value(scope->max_size, 512);
         ngx_conf_init_uint_value(scope->bucket_size, ngx_cacheline_size);
@@ -972,9 +976,13 @@ ngx_lua_config_scope_init(ngx_conf_t *cf, ngx_lua_config_scope_t *scope,
         return NGX_CONF_OK;
     }
 
-    if (ngx_array_init(&keys, cf->temp_pool, 4, sizeof(*entry)) != NGX_OK) {
+    if (ngx_array_init(&keys, cf->temp_pool, 4, sizeof(ngx_hash_key_t))
+        != NGX_OK)
+    {
         return NGX_CONF_ERROR;
     }
+
+    merge_before = 0;
 
     for (node = ngx_rbtree_min(scope->rules->root, scope->rules->sentinel);
          node; node = ngx_rbtree_next(scope->rules, node))
@@ -988,9 +996,33 @@ ngx_lua_config_scope_init(ngx_conf_t *cf, ngx_lua_config_scope_t *scope,
         entry->key = rule->hash_name;
         entry->key_hash = rule->hash_key;
         entry->value = node;
+
+        if (rule->mode == NGX_LUA_CONFIG_MERGE_BEFORE) {
+            merge_before = 1;
+        }
     }
 
-    ngx_memzero(&hash, sizeof(hash));
+    if (merge_before) {
+        before = scope->before;
+
+        for (n = 0; before && before[n]; n++) { /* void */ }
+
+        scope->before = ngx_palloc(cf->pool,
+                                   (n + 2) * sizeof(ngx_lua_config_scope_t *));
+        if (scope->before == NULL) {
+            return NGX_CONF_ERROR;
+        }
+
+        if (n) {
+            ngx_memcpy(scope->before, before,
+                       n * sizeof(ngx_lua_config_scope_t *));
+        }
+
+        scope->before[n] = scope;
+        scope->before[n + 1] = NULL;
+    }
+
+    ngx_memzero(&hash, sizeof(ngx_hash_init_t));
     hash.hash = &scope->hash;
     hash.key = ngx_hash_key;
     hash.max_size = scope->max_size;

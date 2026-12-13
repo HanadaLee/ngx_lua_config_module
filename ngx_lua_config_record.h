@@ -75,6 +75,7 @@ typedef struct {
 
 struct ngx_lua_config_scope_s {
     ngx_lua_config_scope_t    *parent;
+    ngx_lua_config_scope_t   **before;
     ngx_lua_config_index_t    *groups;
     ngx_rbtree_t              *rules;
     ngx_hash_t                 hash;

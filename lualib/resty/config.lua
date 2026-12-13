@@ -26,6 +26,7 @@ typedef struct cfg_schema_main cfg_schema_main;
 typedef struct cfg_schema_rule cfg_schema_rule;
 typedef struct cfg_schema_scope {
     const struct cfg_schema_scope *parent;
+    const struct cfg_schema_scope *const *before;
 } cfg_schema_scope;
 typedef struct {
     uintptr_t id;
@@ -323,13 +324,11 @@ local function select_record(d, g, key, all, upstream)
     local it = setmetatable({ d = d, key = k, owner = r, phase = get_phase(),
                               loc = loc, generation = 0 }, cursor_mt)
     if d.mode == 2 then
-        local depth = 0
-        while loc ~= nil do
-            depth = depth + 1
-            it[depth] = loc
-            loc = loc.parent
+        if loc ~= nil and loc.before ~= nil then
+            it.loc, it.pos = loc.before, 0
+        else
+            it.loc = nil
         end
-        it.pos, it.loc = depth, nil
     elseif d.mode == 1 and d.key_type ~= 0 and k == nil then
         it.seen = {}
     end
@@ -428,8 +427,8 @@ function cursor:next()
             end
             local loc
             if self.pos then
-                loc = self[self.pos]
-                self.pos = self.pos - 1
+                loc = self.loc[self.pos]
+                self.pos = self.pos + 1
             else
                 loc = self.loc
                 if loc ~= nil then

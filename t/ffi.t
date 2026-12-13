@@ -33,6 +33,7 @@ sub configure {
         print {$fh} "$sub { lua_package_path '$lib/?.lua;$deps/?.lua;;';\n";
         print {$fh} "lua_config_schema fixed { context $sub; argument n int; default $version; }\n";
         print {$fh} "lua_config_schema actions { context $ctx; match all merge_before; argument name string; }\n";
+        print {$fh} "lua_config_schema empty { context $ctx; match all merge_before; argument name string; }\n";
         print {$fh} "lua_config_schema items { context $ctx; match all; key name nocase; argument name string; argument val int; }\n";
         print {$fh} "lua_config_schema item { context $ctx; key n; argument n int; argument x string complex; }\n";
         print {$fh} "lua_config_schema server { context lua_upstream; match all; argument peer addr; option weight int min=1 default=1; option down; }\n";
@@ -132,8 +133,16 @@ INIT_WORKER
 
             location = /inner {
                 lua_config inherited inner;
+                lua_config actions leaf;
+                lua_config empty other;
                 content_by_lua_block {
-                    ngx.say(assert(require('resty.config').bind('inherited'):select()):get('value'))
+                    local c = require 'resty.config'
+                    local it = c.bind('actions'):each()
+                    for _, name in ipairs({'parent', 'child', 'leaf'}) do
+                        assert(it:next():get('name') == name)
+                    end
+                    assert(it:next() == nil)
+                    ngx.say(assert(c.bind('inherited'):select()):get('value'))
                 }
             }
             location = /jump { content_by_lua_block { return ngx.exec('/inner') } }
@@ -173,7 +182,11 @@ LOCATIONS
                 assert(c.bind('inherited'):select():get('value')=='root')
             end
             local actions = c.bind('actions')
+            local first = assert(actions:each())
+            assert(first:next():get('name') == 'parent')
             assert(values(assert(actions:each()), 'name')=='parent/child')
+            assert(values(first, 'name') == 'child')
+            assert(c.bind('empty'):each():next() == nil)
             local items = c.bind('items')
             assert(values(assert(items:each()), 'val')=='7/8/2')
             assert(values(assert(items:each('A')), 'val')=='7/8')
